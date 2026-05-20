@@ -1,65 +1,98 @@
-import Image from "next/image";
+import { supabase } from '@/lib/supabase'
+import { StatsCards } from '@/components/dashboard/stats-cards'
+import { LineChartCard, BarChartCard, PieChartCard } from '@/components/dashboard/charts'
 
-export default function Home() {
+async function getDashboardData() {
+  const [insc, cpre, parto, cped, pagos, monto] = await Promise.all([
+    supabase.from('bja_inscripciones').select('*', { count: 'exact', head: true }),
+    supabase.from('bja_controles_prenatales').select('*', { count: 'exact', head: true }),
+    supabase.from('bja_partos').select('*', { count: 'exact', head: true }),
+    supabase.from('bja_controles_pediatricos').select('*', { count: 'exact', head: true }),
+    supabase.from('bja_pagos').select('*', { count: 'exact', head: true }),
+    supabase.from('bja_pagos').select('monto_bs').eq('estado_pago', 'Pagado'),
+  ])
+
+  const totalMonto = (monto.data ?? []).reduce((sum, r) => sum + Number(r.monto_bs), 0)
+
+  const [cpreAll, cpedAll, pagosAll, partosAll] = await Promise.all([
+    supabase.from('bja_controles_prenatales').select('fecha_control'),
+    supabase.from('bja_controles_pediatricos').select('fecha_control'),
+    supabase.from('bja_pagos').select('estado_pago'),
+    supabase.from('bja_partos').select('tipo_parto'),
+  ])
+
+  const monthMap = new Map<string, { prenatales: number; pediatricos: number }>()
+
+  for (const r of cpreAll.data ?? []) {
+    const mes = r.fecha_control?.substring(0, 7) ?? 'N/A'
+    const cur = monthMap.get(mes) ?? { prenatales: 0, pediatricos: 0 }
+    monthMap.set(mes, { ...cur, prenatales: cur.prenatales + 1 })
+  }
+  for (const r of cpedAll.data ?? []) {
+    const mes = r.fecha_control?.substring(0, 7) ?? 'N/A'
+    const cur = monthMap.get(mes) ?? { prenatales: 0, pediatricos: 0 }
+    monthMap.set(mes, { ...cur, pediatricos: cur.pediatricos + 1 })
+  }
+
+  const lineData = Array.from(monthMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-12)
+    .map(([mes, v]) => ({ mes, ...v }))
+
+  const estadoMap = new Map<string, number>()
+  for (const r of pagosAll.data ?? []) {
+    estadoMap.set(r.estado_pago, (estadoMap.get(r.estado_pago) ?? 0) + 1)
+  }
+  const barData = Array.from(estadoMap.entries()).map(([estado, cantidad]) => ({ estado, cantidad }))
+
+  const tipoMap = new Map<string, number>()
+  for (const r of partosAll.data ?? []) {
+    tipoMap.set(r.tipo_parto, (tipoMap.get(r.tipo_parto) ?? 0) + 1)
+  }
+  const pieData = Array.from(tipoMap.entries()).map(([tipo, cantidad]) => ({ tipo, cantidad }))
+
+  return {
+    stats: [
+      { label: 'Inscripciones', value: (insc.count ?? 0).toLocaleString(), icon: '📋' },
+      { label: 'Controles Prenatales', value: (cpre.count ?? 0).toLocaleString(), icon: '🤰' },
+      { label: 'Partos Registrados', value: (parto.count ?? 0).toLocaleString(), icon: '👶' },
+      { label: 'Controles Pediátricos', value: (cped.count ?? 0).toLocaleString(), icon: '🩺' },
+      { label: 'Pagos Realizados', value: (pagos.count ?? 0).toLocaleString(), icon: '💰' },
+      {
+        label: 'Monto Total Pagado',
+        value: `Bs ${totalMonto.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        icon: '💵',
+        description: 'Solo pagos en estado Pagado',
+      },
+    ],
+    lineData,
+    barData,
+    pieData,
+  }
+}
+
+export default async function DashboardPage() {
+  const { stats, lineData, barData, pieData } = await getDashboardData()
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#0F6E56]">Dashboard</h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Sistema Bono Juana Azurduy — Datos OLTP para Data Warehouse
+        </p>
+      </div>
+
+      <StatsCards stats={stats} />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="md:col-span-2">
+          <LineChartCard data={lineData} />
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+        <PieChartCard data={pieData} />
+      </div>
+
+      <BarChartCard data={barData} />
     </div>
-  );
+  )
 }
